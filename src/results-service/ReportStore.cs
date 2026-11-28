@@ -97,7 +97,7 @@ sealed class ReportStore(NpgsqlDataSource db, ILogger<ReportStore> logger)
     }
 
     /// <summary>Читает состояние и страницу дельт из одного согласованного снимка.</summary>
-    public async Task<ReportSnapshot?> ReadAsync(Guid id, decimal after, int limit, CancellationToken ct)
+    public async Task<ReportSnapshot?> ReadAsync(Guid id, Guid? assignmentId, decimal after, int limit, CancellationToken ct)
     {
         await using var connection = await db.OpenConnectionAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
@@ -117,10 +117,12 @@ sealed class ReportStore(NpgsqlDataSource db, ILogger<ReportStore> logger)
             await PersistAsync(connection, transaction, id, progress, ct);
         }
 
-        var batches = limit == 0 ? [] : (await connection.QueryAsync<string>(new CommandDefinition("""
-            SELECT payload::text FROM result_batches WHERE run_id = @Id AND sequence > @After
+        var timelineAssignment = assignmentId ?? (manifest.Assignments.Count == 1
+            ? Guid.Parse(manifest.Assignments[0].AssignmentId) : (Guid?)null);
+        var batches = limit == 0 || timelineAssignment is null ? [] : (await connection.QueryAsync<string>(new CommandDefinition("""
+            SELECT payload::text FROM result_batches WHERE run_id = @Id AND assignment_id = @Assignment AND sequence > @After
             ORDER BY sequence LIMIT @Limit
-            """, new { Id = id, After = after, Limit = limit }, transaction, cancellationToken: ct)))
+            """, new { Id = id, Assignment = timelineAssignment.Value, After = after, Limit = limit }, transaction, cancellationToken: ct)))
             .Select(JsonParser.Default.Parse<ResultBatch>).ToArray();
         await transaction.CommitAsync(ct);
         var finalization = row.Finalization is null ? null : JsonParser.Default.Parse<RunFinalization>(row.Finalization);

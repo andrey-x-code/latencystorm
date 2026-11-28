@@ -48,4 +48,10 @@ class RunRow
 sealed class RunDetailsRow : RunRow
 {
     public string Snapshot { get; set; } = null!;
+    public DateTime? ScheduledStartAt { get; set; }
+    public string? FailureReason { get; set; }
+    public RunAssignmentResponse[] Assignments { get; set; } = [];
 }
+
+/// <summary>Показывает долю нагрузки и подтверждённый UTC-старт агента.</summary>
+sealed record RunAssignmentResponse(Guid AssignmentId, string? AgentId, int AssignedRps, string State, DateTime? ActualStartAt);
