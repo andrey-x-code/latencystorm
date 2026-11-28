@@ -1,0 +1,16 @@
+services:
+  load-agent-02:
+    extends:
+      file: compose.yaml
+      service: load-agent
+    environment:
+      AGENT_ID: agent-02
+    ports: !reset []
+  load-agent-03:
+    extends:
+      file: compose.yaml
+      service: load-agent
+    environment:
+      AGENT_ID: agent-03
+      KAFKA_BROKERS: ${STAGE07_AGENT03_BROKER:-kafka:9092}
+    ports: !reset []

@@ -12,9 +12,19 @@ The project explores microservice architecture, communication between C# and Go 
 
 ### Project status
 
-LatencyStorm is at the initial design stage. This repository currently contains project documentation; the components and capabilities below are planned. Setup instructions will be added as implementation progresses.
+MVP stage 1 provides versioned protobuf contracts, protocol and measurement specifications, and verified C# / Go compatibility. MVP stage 2 adds service skeletons and a working local infrastructure. See [contracts](contracts/README.md), [protocol](docs/protocol-v1.md), [measurements](docs/measurements-v1.md), and [pinned versions](docs/toolchain.md).
+
+To generate and verify contracts, run `python scripts/verify-contracts.py` from the repository root with Python 3.9+ and Docker Desktop using Linux containers. Host .NET, Go, and protoc installations are not required. The first run downloads SDK images and dependencies. Stage 2 adds the local environment described in [`docs/infrastructure-v1.md`](docs/infrastructure-v1.md).
 
 ### Planned architecture
+
+Stage 3 adds the [Control API](docs/control-api-v1.md). Stage 4 provides a [standalone load engine](docs/load-engine-v1.md). Stage 5 connects one agent to the Control API over gRPC and persists Kafka measurements in the Results Service; see the [end-to-end verification](docs/stage-05-v1.md).
+
+Stage 7 distributes the configured RPS among available agents and reports each agent's contribution. [Three-agent setup and verification](docs/stage-07-v1.md).
+
+Stage 8 adds recovery after agent, coordinator, and Kafka failures. [Recovery behavior and verification](docs/stage-08-v1.md).
+
+Stage 9 adds Prometheus metrics for all services. [Metrics and diagnostic queries](docs/stage-09-v1.md).
 
 | Component | Technology | Responsibility |
 | --- | --- | --- |
@@ -79,9 +89,50 @@ LatencyStorm — платформа для распределённого наг
 
 ### Статус проекта
 
-LatencyStorm находится на начальном этапе проектирования. Сейчас репозиторий содержит документацию проекта; описанные ниже компоненты и возможности запланированы к реализации. Инструкции по запуску появятся по мере разработки.
+В рамках этапа 1 MVP подготовлены версионируемые protobuf-контракты, спецификации протокола и измерений; совместимость C# / Go проверяется автоматически. Этап 2 добавляет каркасы сервисов и работающее локальное окружение. См. [контракты](contracts/README.md), [протокол](docs/protocol-v1.md), [измерения](docs/measurements-v1.md) и [закреплённые версии](docs/toolchain.md).
+
+Для генерации и проверки контрактов выполните `python scripts/verify-contracts.py` из корня репозитория с Python 3.9+ и Docker Desktop в режиме Linux containers. Устанавливать .NET, Go и protoc на хост не требуется. При первом запуске загружаются образы SDK и зависимости. Локальное окружение этапа 2 описано в [`docs/infrastructure-v1.md`](docs/infrastructure-v1.md).
 
 ### Планируемая архитектура
+
+Этап 3 добавляет [Control API](docs/control-api-v1.md). Этап 4 реализует [автономный генератор нагрузки](docs/load-engine-v1.md). Этап 5 подключает одного агента по gRPC и сохраняет измерения из Kafka в Results Service; см. [сквозную проверку](docs/stage-05-v1.md).
+
+Этап 7 распределяет заданный RPS между свободными агентами и показывает вклад каждого в отчёте. [Запуск и проверка с тремя агентами](docs/stage-07-v1.md).
+
+Этап 8 добавляет восстановление после сбоев агента, координатора и Kafka. [Поведение при сбоях и проверка](docs/stage-08-v1.md).
+
+Этап 9 добавляет метрики Prometheus для всех сервисов. [Метрики и диагностические запросы](docs/stage-09-v1.md).
+
+### Локальный запуск MVP
+
+Понадобятся Docker с Linux-контейнерами, Docker Compose 2.24.4 или новее и свободные порты `8080–8083` и `9090`. Для проверок нужен Python 3.10+. SDK .NET и Go входят в образы сборки.
+
+Из корня репозитория выполните в PowerShell:
+
+```powershell
+$stack = @('-p', 'latencystorm-stage10', '--env-file', 'deploy/compose/.env.example', '-f', 'deploy/compose/compose.yaml', '-f', 'deploy/compose/compose.stage07.yaml')
+docker compose @stack up --build -d --wait --wait-timeout 180
+```
+
+Отправьте сценарий к Demo Target и запустите его. Control API делит 300 RPS между тремя свободными агентами.
+
+```powershell
+$control = 'http://127.0.0.1:8080'
+$scenario = Invoke-RestMethod "$control/scenarios" -Method Post -ContentType 'application/json' -Body (@{
+    name = 'demo-300-rps'; method = 'GET'; url = 'http://demo-target:8080/'
+    headers = @{}; targetRps = 300; durationSeconds = 20
+    requestTimeoutMs = 1000; concurrencyLimit = 32
+} | ConvertTo-Json)
+$run = Invoke-RestMethod "$control/runs" -Method Post -ContentType 'application/json' -Body (@{
+    scenarioId = $scenario.id
+} | ConvertTo-Json)
+Invoke-RestMethod "$control/runs/$($run.id)"
+Invoke-RestMethod "http://127.0.0.1:8081/runs/$($run.id)/report"
+```
+
+Повторите запрос отчёта до состояния `Complete` или `Incomplete`. Для досрочной остановки отправьте `POST /runs/{id}/stop`. Полный прогон с отказами, расшифровка состояний и ограничения стенда описаны в [проверке MVP](docs/stage-10-v1.md).
+
+Остановите окружение командой `docker compose @stack down`. Именованные тома PostgreSQL и Prometheus сохранятся.
 
 | Компонент | Технология | Назначение |
 | --- | --- | --- |
