@@ -126,6 +126,7 @@ sealed class ReportStore(NpgsqlDataSource db, ILogger<ReportStore> logger)
             .Select(JsonParser.Default.Parse<ResultBatch>).ToArray();
         await transaction.CommitAsync(ct);
         var finalization = row.Finalization is null ? null : JsonParser.Default.Parse<RunFinalization>(row.Finalization);
+        progress.MeasurementsLost |= finalization?.MeasurementsLost == true;
         var (state, reasons) = progress.Status(manifest, row.Now);
         return new ReportSnapshot(manifest, finalization, progress, state, reasons, batches);
     }

@@ -48,10 +48,10 @@ func main() {
 	state := &common.Readiness{}
 	mux := http.NewServeMux()
 	common.Endpoints(mux, "load-agent", state, nil)
-	sessionID := uuid.NewString()
 	monitor := func(ctx context.Context) {
 		client := contracts.NewAgentControlClient(connection)
 		for ctx.Err() == nil {
+			sessionID := uuid.NewString()
 			err := connectAgent(ctx, client, agentID, sessionID, broker, writer, state)
 			if ctx.Err() == nil && err != nil {
 				log.Warn("coordinator session disconnected", "agentId", agentID, "sessionId", sessionID)

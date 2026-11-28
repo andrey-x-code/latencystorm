@@ -22,6 +22,8 @@ Stage 3 adds the [Control API](docs/control-api-v1.md). Stage 4 provides a [stan
 
 Stage 7 distributes the configured RPS among available agents and reports each agent's contribution. [Three-agent setup and verification](docs/stage-07-v1.md).
 
+Stage 8 adds recovery after agent, coordinator, and Kafka failures. [Recovery behavior and verification](docs/stage-08-v1.md).
+
 | Component | Technology | Responsibility |
 | --- | --- | --- |
 | Control API | C# / ASP.NET Core | Manage scenarios and runs, assign work to agents, and track execution state |
@@ -94,6 +96,8 @@ LatencyStorm — платформа для распределённого наг
 Этап 3 добавляет [Control API](docs/control-api-v1.md). Этап 4 реализует [автономный генератор нагрузки](docs/load-engine-v1.md). Этап 5 подключает одного агента по gRPC и сохраняет измерения из Kafka в Results Service; см. [сквозную проверку](docs/stage-05-v1.md).
 
 Этап 7 распределяет заданный RPS между свободными агентами и показывает вклад каждого в отчёте. [Запуск и проверка с тремя агентами](docs/stage-07-v1.md).
+
+Этап 8 добавляет восстановление после сбоев агента, координатора и Kafka. [Поведение при сбоях и проверка](docs/stage-08-v1.md).
 
 | Компонент | Технология | Назначение |
 | --- | --- | --- |

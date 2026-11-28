@@ -93,6 +93,11 @@ sealed class ControlApiService(NpgsqlDataSource db, AgentSessions sessions)
             return Results.BadRequest(new { error = "scenarioId is required" });
         }
 
+        if (!sessions.Initialized)
+        {
+            return Results.Problem(statusCode: 503, title: "Coordinator recovery in progress");
+        }
+
         await using var connection = await db.OpenConnectionAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
         await connection.ExecuteAsync(new CommandDefinition("SELECT pg_advisory_xact_lock(71294022)",

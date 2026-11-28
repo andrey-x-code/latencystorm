@@ -80,18 +80,17 @@ func connectAgent(parent context.Context, client contracts.AgentControlClient, a
 	}()
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
-	leaseTimer := time.NewTimer(time.Hour)
-	defer leaseTimer.Stop()
-	leaseTimer.Stop()
+	var timer *time.Timer
+	defer func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	}()
 	registered := false
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-leaseTimer.C:
-			if active != nil && active.cancel != nil {
-				active.cancel(errLeaseExpired)
-			}
 		case <-ticker.C:
 			if !registered {
 				continue
@@ -120,7 +119,9 @@ func connectAgent(parent context.Context, client contracts.AgentControlClient, a
 				}
 			default:
 			}
-			leaseTimer.Stop()
+			if timer != nil {
+				timer.Stop()
+			}
 			active.cancel(nil)
 			lastFinished, active = event.AssignmentId, nil
 			if err := send(&contracts.AgentMessage{Payload: &contracts.AgentMessage_Finished{Finished: event}}); err != nil {
@@ -187,24 +188,44 @@ func connectAgent(parent context.Context, client contracts.AgentControlClient, a
 				}
 				active.lease = 1
 				active.expires = now.Add(min(start.LeaseExpiresAt.AsTime().Sub(now), 5*time.Second))
-				leaseTimer.Reset(time.Until(active.expires))
 				active.phase = contracts.AssignmentState_ASSIGNMENT_STATE_SCHEDULED
 				runCtx, stop := context.WithCancelCause(ctx)
 				active.cancel = stop
-				workerDone = launchAssignment(runCtx, ctx, now.Add(start.StartAt.AsTime().Sub(now)), *active, agentID, writer, started, finished)
+				timer = time.AfterFunc(time.Until(active.expires), func() { stop(errLeaseExpired) })
+				workerDone = launchAssignment(
+					runCtx,
+					parent,
+					now.Add(start.StartAt.AsTime().Sub(now)),
+					*active,
+					agentID,
+					writer,
+					started,
+					finished,
+				)
 			} else if renew := command.GetRenewLease(); renew != nil && matches(renew.RunId, renew.AssignmentId) &&
 				active.lease > 0 && now.Before(active.expires) && renew.LeaseSequence > active.lease &&
 				renew.ExpiresAt != nil && now.Before(renew.ExpiresAt.AsTime()) && active.phase != contracts.AssignmentState_ASSIGNMENT_STATE_STOPPING {
-				active.lease = renew.LeaseSequence
-				active.expires = now.Add(min(renew.ExpiresAt.AsTime().Sub(now), 5*time.Second))
-				leaseTimer.Reset(time.Until(active.expires))
+				if timer.Stop() {
+					active.lease = renew.LeaseSequence
+					active.expires = now.Add(min(renew.ExpiresAt.AsTime().Sub(now), 5*time.Second))
+					timer.Reset(time.Until(active.expires))
+				}
 			} else if stop := command.GetStop(); stop != nil && matches(stop.RunId, stop.AssignmentId) {
 				active.phase = contracts.AssignmentState_ASSIGNMENT_STATE_STOPPING
 				if active.cancel == nil {
 					runCtx, cancelRun := context.WithCancelCause(ctx)
 					active.cancel = cancelRun
 					cancelRun(nil)
-					workerDone = launchAssignment(runCtx, ctx, now, *active, agentID, writer, started, finished)
+					workerDone = launchAssignment(
+						runCtx,
+						parent,
+						now,
+						*active,
+						agentID,
+						writer,
+						started,
+						finished,
+					)
 				} else {
 					active.cancel(nil)
 				}
