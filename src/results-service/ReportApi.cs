@@ -8,7 +8,7 @@ static class ReportApi
     /// <summary>Возвращает план, полноту, сводные наблюдения и перцентили накопленных гистограмм.</summary>
     public static async Task<IResult> ReportAsync(Guid id, ReportStore store, CancellationToken ct)
     {
-        var report = await store.ReadAsync(id, 0, 0, ct);
+        var report = await store.ReadAsync(id, null, 0, 0, ct);
         if (report is null)
         {
             return Results.Problem(statusCode: 404, title: "Run not found");
@@ -19,20 +19,28 @@ static class ReportApi
         var observed = report.Progress.Assignments.Count != 0;
         var summaries = report.Progress.Assignments.Values.Select(item => item.Summary).OfType<AssignmentSummary>().ToArray();
         var allFinal = manifest is not null && summaries.Length == manifest.Assignments.Count;
-        var generationSeconds = allFinal ? summaries[0].GenerationDurationUs / 1_000_000m : 0;
+        var generationSeconds = allFinal ? summaries.Max(summary => summary.GenerationDurationUs) / 1_000_000m : 0;
         var completionSeconds = allFinal
-            ? (decimal)(summaries[0].FinishedAt.ToDateTime() - manifest!.StartAt.ToDateTime()).TotalSeconds : 0;
+            ? (decimal)(summaries.Max(summary => summary.FinishedAt.ToDateTime()) - manifest!.StartAt.ToDateTime()).TotalSeconds : 0;
         var complete = report.State == "Complete";
+        var assignments = manifest?.Assignments.Select(item =>
+        {
+            var progress = report.Progress.Assignments.GetValueOrDefault(item.AssignmentId);
+            return new AssignmentReport(item.AssignmentId, item.AgentId, item.AssignedRps, item.PlannedRequests,
+                progress?.Summary?.ActualStartAt?.ToDateTimeOffset(),
+                progress is null ? null : CounterResponse.From(progress.Totals.Counters));
+        }).ToArray() ?? [];
         return Results.Ok(new ReportResponse(id, report.State, report.Reasons, report.Finalization?.State.ToString(),
-            manifest?.Snapshot.TotalRps, manifest?.Assignments[0].PlannedRequests,
+            manifest?.Snapshot.TotalRps, manifest is null ? null : assignments.Aggregate(0UL, (total, item) => total + item.PlannedRequests),
             observed ? CounterResponse.From(totals.Counters) : null, observed ? totals.HttpStatusCounts : null,
             complete ? Rate(totals.Counters.Started, generationSeconds) : null,
             complete && generationSeconds > 0 ? Rate(totals.Counters.Finished, completionSeconds) : null,
-            Measurements.PercentilesOf(totals.HttpLatency), Measurements.PercentilesOf(totals.FailureLatency)));
+            Measurements.PercentilesOf(totals.HttpLatency), Measurements.PercentilesOf(totals.FailureLatency), assignments));
     }
 
     /// <summary>Возвращает страницу полученных интервалов после указанного sequence.</summary>
-    public static async Task<IResult> TimelineAsync(Guid id, string? after, int? limit, ReportStore store, CancellationToken ct)
+    public static async Task<IResult> TimelineAsync(Guid id, Guid? assignmentId, string? after, int? limit, ReportStore store,
+        CancellationToken ct)
     {
         var size = limit ?? 100;
         if (size is < 1 or > 1000 || !ulong.TryParse(after ?? "0", NumberStyles.None, CultureInfo.InvariantCulture, out var cursor))
@@ -40,10 +48,21 @@ static class ReportApi
             return Results.Problem(statusCode: 400, title: "Invalid timeline cursor or limit");
         }
 
-        var report = await store.ReadAsync(id, cursor, size + 1, ct);
+        var report = await store.ReadAsync(id, assignmentId, cursor, size + 1, ct);
         if (report is null)
         {
             return Results.Problem(statusCode: 404, title: "Run not found");
+        }
+
+        if (assignmentId is null && report.Manifest?.Assignments.Count > 1)
+        {
+            return Results.Problem(statusCode: 400, title: "assignmentId is required for a multi-agent timeline");
+        }
+
+        if (assignmentId is Guid assignment && report.Manifest?.Assignments.Any(item =>
+            Guid.Parse(item.AssignmentId) == assignment) != true)
+        {
+            return Results.Problem(statusCode: 404, title: "Assignment not found");
         }
 
         var points = report.Batches.Take(size).Select(batch =>
@@ -66,7 +85,13 @@ sealed record ReportResponse(Guid RunId, string ReportState, string[] Reasons, s
     [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] ulong? PlannedRequests,
     CounterResponse? Counters,
     [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] SortedDictionary<uint, ulong>? HttpStatusCounts,
-    decimal? ObservedStartRps, decimal? CompletionRps, Percentiles HttpLatency, Percentiles FailureLatency);
+    decimal? ObservedStartRps, decimal? CompletionRps, Percentiles HttpLatency, Percentiles FailureLatency,
+    AssignmentReport[] Assignments);
+
+/// <summary>Показывает долю агента и принятые измерения для его назначения.</summary>
+sealed record AssignmentReport(string AssignmentId, string AgentId, uint AssignedRps,
+    [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] ulong PlannedRequests,
+    DateTimeOffset? ActualStartAt, CounterResponse? Counters);
 
 /// <summary>Счётчики наблюдений с точным представлением uint64 в JSON.</summary>
 [JsonNumberHandling(JsonNumberHandling.WriteAsString)]

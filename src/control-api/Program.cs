@@ -32,7 +32,7 @@ await ServiceHost.RunAsync(args, "control-api", app =>
 {
     services.AddGrpc();
     services.AddScoped<ControlApiService>();
-    services.AddSingleton<AgentSlot>();
+    services.AddSingleton<AgentSessions>();
     services.AddSingleton(provider => GrpcChannel.ForAddress(
         provider.GetRequiredService<IConfiguration>()["RESULTS_GRPC_URL"] ?? "http://localhost:8081"));
     services.AddSingleton(provider => new ResultsIngestion.ResultsIngestionClient(provider.GetRequiredService<GrpcChannel>()));

@@ -5,7 +5,7 @@ using Npgsql;
 /// <summary>
 /// Обрабатывает операции API управления сценариями, запусками и регистрацией агентов.
 /// </summary>
-sealed class ControlApiService(NpgsqlDataSource db, AgentSlot slot)
+sealed class ControlApiService(NpgsqlDataSource db, AgentSessions sessions)
 {
     /// <summary>
     /// Проверяет параметры сценария, сохраняет его и возвращает ответ с адресом созданного ресурса.
@@ -84,18 +84,13 @@ sealed class ControlApiService(NpgsqlDataSource db, AgentSlot slot)
     }
 
     /// <summary>
-    /// Создаёт запуск со снимком сценария и резервирует свободного агента в одной транзакции.
+    /// Создаёт запуск со снимком сценария и резервирует свободных агентов в одной транзакции.
     /// </summary>
     public async Task<IResult> CreateRunAsync(RunRequest request, CancellationToken ct)
     {
         if (request.ScenarioId == Guid.Empty)
         {
             return Results.BadRequest(new { error = "scenarioId is required" });
-        }
-
-        if (slot.AgentId is not Guid liveAgent)
-        {
-            return Results.Conflict(new { error = "no ready agents available" });
         }
 
         await using var connection = await db.OpenConnectionAsync(ct);
@@ -123,21 +118,25 @@ sealed class ControlApiService(NpgsqlDataSource db, AgentSlot slot)
             concurrencyLimit = scenario.ConcurrencyLimit
         };
         var active = await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
-            "SELECT EXISTS (SELECT 1 FROM runs WHERE state IN ('pending', 'running', 'stopping'))",
+            """
+            SELECT EXISTS (SELECT 1 FROM runs WHERE state IN ('pending', 'running', 'stopping'))
+                OR EXISTS (SELECT 1 FROM assignments WHERE safe_after > now())
+                OR EXISTS (SELECT 1 FROM agents WHERE reserved_run_id IS NOT NULL)
+            """,
             transaction: transaction, cancellationToken: ct));
         if (active)
         {
             return Results.Conflict(new { error = "an active run already exists" });
         }
 
-        var agentId = await connection.QuerySingleOrDefaultAsync<Guid?>(new CommandDefinition(
+        var agents = (await connection.QueryAsync<Guid>(new CommandDefinition(
             """
             SELECT id FROM agents
-            WHERE id = @LiveAgent AND state = 'ready' AND reserved_run_id IS NULL
-            ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1
+            WHERE id = ANY(@LiveAgents) AND state = 'ready' AND reserved_run_id IS NULL
+            ORDER BY external_id COLLATE "C" LIMIT @Limit FOR UPDATE
             """,
-            new { LiveAgent = liveAgent }, transaction, cancellationToken: ct));
-        if (agentId is null)
+            new { LiveAgents = sessions.ReadyIds(), Limit = scenario.TargetRps }, transaction, cancellationToken: ct))).ToArray();
+        if (agents.Length == 0)
         {
             return Results.Conflict(new { error = "no ready agents available" });
         }
@@ -147,22 +146,32 @@ sealed class ControlApiService(NpgsqlDataSource db, AgentSlot slot)
             """
             INSERT INTO runs (id, scenario_id, scenario_snapshot, state)
             VALUES (@Id, @ScenarioId, CAST(@Snapshot AS jsonb), 'pending');
-
-            INSERT INTO assignments (id, run_id, agent_id, target_rps, state)
-            VALUES (@AssignmentId, @Id, @AgentId, @TargetRps, 'assigned');
-
-            UPDATE agents SET reserved_run_id = @Id WHERE id = @AgentId;
             """,
             new
             {
                 Id = id,
                 request.ScenarioId,
-                Snapshot = JsonSerializer.Serialize(snapshot),
-                AssignmentId = Guid.NewGuid(),
-                AgentId = agentId.Value,
-                scenario.TargetRps
+                Snapshot = JsonSerializer.Serialize(snapshot)
             },
             transaction, cancellationToken: ct));
+        var quotient = scenario.TargetRps / agents.Length;
+        var remainder = scenario.TargetRps % agents.Length;
+        for (var index = 0; index < agents.Length; index++)
+        {
+            var assignment = new
+            {
+                Id = id,
+                AssignmentId = Guid.NewGuid(),
+                AgentId = agents[index],
+                TargetRps = quotient + (index < remainder ? 1 : 0)
+            };
+            await connection.ExecuteAsync(new CommandDefinition("""
+                INSERT INTO assignments (id, run_id, agent_id, target_rps, state)
+                VALUES (@AssignmentId, @Id, @AgentId, @TargetRps, 'assigned');
+                UPDATE agents SET reserved_run_id = @Id, state = 'busy' WHERE id = @AgentId;
+                """, assignment, transaction, cancellationToken: ct));
+        }
+
         await transaction.CommitAsync(ct);
 
         return Results.Created($"/runs/{id}", new { id, scenarioId = request.ScenarioId, state = "pending", snapshot });
@@ -188,11 +197,23 @@ sealed class ControlApiService(NpgsqlDataSource db, AgentSlot slot)
         var run = await connection.QuerySingleOrDefaultAsync<RunDetailsRow>(new CommandDefinition(
             """
             SELECT id, scenario_id AS "ScenarioId", state, created_at AS "CreatedAt",
-                stopped_at AS "StoppedAt", scenario_snapshot AS "Snapshot"
+                stopped_at AS "StoppedAt", scenario_snapshot AS "Snapshot", scheduled_start_at AS "ScheduledStartAt",
+                failure_reason AS "FailureReason"
             FROM runs WHERE id = @Id
             """,
             new { Id = id }, cancellationToken: ct));
-        return run is null ? Results.NotFound() : Results.Ok(run);
+        if (run is null)
+        {
+            return Results.NotFound();
+        }
+
+        run.Assignments = (await connection.QueryAsync<RunAssignmentResponse>(new CommandDefinition("""
+            SELECT a.id AS "AssignmentId", g.external_id AS "AgentId", a.target_rps AS "AssignedRps",
+                a.state AS "State", a.actual_start_at AS "ActualStartAt"
+            FROM assignments a JOIN agents g ON g.id = a.agent_id WHERE a.run_id = @Id
+            ORDER BY g.external_id COLLATE "C"
+            """, new { Id = id }, cancellationToken: ct))).ToArray();
+        return Results.Ok(run);
     }
 
     /// <summary>

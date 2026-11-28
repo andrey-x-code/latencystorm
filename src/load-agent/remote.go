@@ -227,9 +227,11 @@ func prepareConfig(prepare *contracts.PrepareAssignment) (engine.Config, error) 
 	request := snapshot.GetRequest()
 	_, runErr := uuid.Parse(prepare.GetRunId())
 	_, assignmentErr := uuid.Parse(prepare.GetAssignmentId())
-	if runErr != nil || assignmentErr != nil || request == nil || snapshot.Revision == 0 ||
-		prepare.AssignedRps != snapshot.TotalRps || prepare.PrepareDeadline == nil ||
-		!time.Now().Before(prepare.PrepareDeadline.AsTime()) || len(request.Url) > 8192 {
+	invalidID := runErr != nil || assignmentErr != nil
+	invalidSnapshot := request == nil || snapshot.GetRevision() == 0 || len(request.GetUrl()) > 8192
+	invalidShare := prepare.GetAssignedRps() == 0 || prepare.GetAssignedRps() > snapshot.GetTotalRps()
+	deadline := prepare.GetPrepareDeadline()
+	if invalidID || invalidSnapshot || invalidShare || deadline == nil || !time.Now().Before(deadline.AsTime()) {
 		return engine.Config{}, fmt.Errorf("invalid assignment snapshot")
 	}
 	config := engine.Config{Method: request.Method, URL: request.Url, Body: string(request.Body),

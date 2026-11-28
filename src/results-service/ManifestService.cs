@@ -11,17 +11,20 @@ sealed class ManifestService(NpgsqlDataSource db) : ResultsIngestion.ResultsInge
     public override async Task<ManifestAccepted> PutRunManifest(RunManifest request, ServerCallContext context)
     {
         if (!Guid.TryParseExact(request.RunId, "D", out var id) || request.SchemaVersion != 1 ||
-            request.Snapshot?.Request is null || request.Assignments.Count != 1 ||
+            request.Snapshot?.Request is null || request.Assignments.Count is < 1 or > 64 ||
             request.StartAt is null || request.ResultDeadline is null)
         {
             throw new RpcException(new Status(StatusCode.InvalidArgument, "Invalid manifest"));
         }
 
-        var assignment = request.Assignments[0];
-        if (!Guid.TryParseExact(assignment.AssignmentId, "D", out _) || string.IsNullOrEmpty(assignment.AgentId) ||
-            assignment.AssignedRps == 0 || assignment.AssignedRps != request.Snapshot.TotalRps ||
-            request.Snapshot.DurationMs == 0 || assignment.PlannedRequests !=
-                ((ulong)assignment.AssignedRps * request.Snapshot.DurationMs + 999) / 1000)
+        var assignmentIds = new HashSet<Guid>();
+        var agentIds = new HashSet<string>(StringComparer.Ordinal);
+        var duration = request.Snapshot.DurationMs;
+        if (duration == 0 || request.Assignments.Sum(item => (long)item.AssignedRps) != request.Snapshot.TotalRps ||
+            request.Assignments.Any(item => !Guid.TryParseExact(item.AssignmentId, "D", out var assignmentId) ||
+                assignmentId == Guid.Empty || !assignmentIds.Add(assignmentId) || string.IsNullOrEmpty(item.AgentId) ||
+                !agentIds.Add(item.AgentId) || item.AssignedRps == 0 ||
+                item.PlannedRequests != ((ulong)item.AssignedRps * duration + 999) / 1000))
         {
             throw new RpcException(new Status(StatusCode.InvalidArgument, "Invalid assignment plan"));
         }

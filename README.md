@@ -20,6 +20,8 @@ To generate and verify contracts, run `python scripts/verify-contracts.py` from 
 
 Stage 3 adds the [Control API](docs/control-api-v1.md). Stage 4 provides a [standalone load engine](docs/load-engine-v1.md). Stage 5 connects one agent to the Control API over gRPC and persists Kafka measurements in the Results Service; see the [end-to-end verification](docs/stage-05-v1.md).
 
+Stage 7 distributes the configured RPS among available agents and reports each agent's contribution. [Three-agent setup and verification](docs/stage-07-v1.md).
+
 | Component | Technology | Responsibility |
 | --- | --- | --- |
 | Control API | C# / ASP.NET Core | Manage scenarios and runs, assign work to agents, and track execution state |
@@ -90,6 +92,8 @@ LatencyStorm — платформа для распределённого наг
 ### Планируемая архитектура
 
 Этап 3 добавляет [Control API](docs/control-api-v1.md). Этап 4 реализует [автономный генератор нагрузки](docs/load-engine-v1.md). Этап 5 подключает одного агента по gRPC и сохраняет измерения из Kafka в Results Service; см. [сквозную проверку](docs/stage-05-v1.md).
+
+Этап 7 распределяет заданный RPS между свободными агентами и показывает вклад каждого в отчёте. [Запуск и проверка с тремя агентами](docs/stage-07-v1.md).
 
 | Компонент | Технология | Назначение |
 | --- | --- | --- |
