@@ -1311,6 +1311,7 @@ type RunFinalization struct {
 	FailureReason       FailureReason          `protobuf:"varint,3,opt,name=failure_reason,json=failureReason,proto3,enum=latencystorm.v1.FailureReason" json:"failure_reason,omitempty"`
 	GenerationStoppedAt *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=generation_stopped_at,json=generationStoppedAt,proto3" json:"generation_stopped_at,omitempty"`
 	FinishedAt          *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=finished_at,json=finishedAt,proto3" json:"finished_at,omitempty"`
+	MeasurementsLost    bool                   `protobuf:"varint,6,opt,name=measurements_lost,json=measurementsLost,proto3" json:"measurements_lost,omitempty"` // Delivery loss known to the coordinator even if the final batch is missing.
 	unknownFields       protoimpl.UnknownFields
 	sizeCache           protoimpl.SizeCache
 }
@@ -1378,6 +1379,13 @@ func (x *RunFinalization) GetFinishedAt() *timestamppb.Timestamp {
 		return x.FinishedAt
 	}
 	return nil
+}
+
+func (x *RunFinalization) GetMeasurementsLost() bool {
+	if x != nil {
+		return x.MeasurementsLost
+	}
+	return false
 }
 
 type ManifestAccepted struct {
@@ -1528,14 +1536,15 @@ const file_latencystorm_v1_control_proto_rawDesc = "" +
 	"\bsnapshot\x18\x03 \x01(\v2!.latencystorm.v1.ScenarioSnapshotR\bsnapshot\x12E\n" +
 	"\vassignments\x18\x04 \x03(\v2#.latencystorm.v1.ExpectedAssignmentR\vassignments\x125\n" +
 	"\bstart_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\astartAt\x12C\n" +
-	"\x0fresult_deadline\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\x0eresultDeadline\"\xad\x02\n" +
+	"\x0fresult_deadline\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\x0eresultDeadline\"\xda\x02\n" +
 	"\x0fRunFinalization\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12/\n" +
 	"\x05state\x18\x02 \x01(\x0e2\x19.latencystorm.v1.RunStateR\x05state\x12E\n" +
 	"\x0efailure_reason\x18\x03 \x01(\x0e2\x1e.latencystorm.v1.FailureReasonR\rfailureReason\x12N\n" +
 	"\x15generation_stopped_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x13generationStoppedAt\x12;\n" +
 	"\vfinished_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"finishedAt\")\n" +
+	"finishedAt\x12+\n" +
+	"\x11measurements_lost\x18\x06 \x01(\bR\x10measurementsLost\")\n" +
 	"\x10ManifestAccepted\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId*\xa5\x02\n" +
 	"\x16CommandRejectionReason\x12(\n" +

@@ -15,7 +15,9 @@ sealed class AgentSessions
     private readonly ConcurrentDictionary<string, Guid> sessions = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim capacity = new(64, 64);
 
-    public bool Initialized { get; set; }
+    private volatile bool initialized;
+
+    public bool Initialized { get => initialized; set => initialized = value; }
 
     /// <summary>Резервирует место для потока до завершения регистрации.</summary>
     public bool TryConnect(string agentId)
@@ -189,14 +191,7 @@ sealed partial class AgentConnection(NpgsqlDataSource db, AgentSessions sessions
             transaction: tx, cancellationToken: ct));
         if (!sessions.Initialized)
         {
-            await connection.ExecuteAsync(new CommandDefinition("""
-                UPDATE agents SET state = 'offline', reserved_run_id = NULL;
-                UPDATE assignments SET state = 'failed' WHERE run_id IN (
-                    SELECT id FROM runs WHERE state IN ('pending','running','stopping'))
-                    AND state IN ('assigned','ready','running');
-                UPDATE runs SET state = 'failed', failure_reason = 'CoordinatorRestarted'
-                WHERE state IN ('pending','running','stopping');
-                """, transaction: tx, cancellationToken: ct));
+            throw new RpcException(new Status(StatusCode.Unavailable, "Coordinator recovery in progress"));
         }
 
         var unsafeAgent = await connection.ExecuteScalarAsync<bool>(new CommandDefinition("""
@@ -212,7 +207,6 @@ sealed partial class AgentConnection(NpgsqlDataSource db, AgentSessions sessions
             ON CONFLICT (external_id) DO UPDATE SET state = 'ready' RETURNING id
             """, new { Id = Guid.NewGuid(), ExternalId = agentId }, tx, cancellationToken: ct));
         await tx.CommitAsync(ct);
-        sessions.Initialized = true;
         return id;
     }
 
@@ -486,7 +480,7 @@ sealed partial class AgentConnection(NpgsqlDataSource db, AgentSessions sessions
         await LockRunAsync(connection, tx, active.Row.RunId, ct);
         await connection.ExecuteAsync(new CommandDefinition("""
             UPDATE assignments SET state = @State, safe_after = NULL, finished_at = @Finished,
-                generation_stopped_at = @GenerationStopped WHERE id = @Assignment;
+                generation_stopped_at = @GenerationStopped, measurements_lost = @MeasurementsLost WHERE id = @Assignment;
             UPDATE agents SET reserved_run_id = NULL, state = 'ready'
             WHERE id = (SELECT agent_id FROM assignments WHERE id = @Assignment) AND reserved_run_id = @Run;
             UPDATE runs SET state = 'stopping', failure_reason = COALESCE(failure_reason, @Failure)
@@ -498,12 +492,12 @@ sealed partial class AgentConnection(NpgsqlDataSource db, AgentSessions sessions
             Assignment = active.Row.AssignmentId,
             Finished = finished.FinishedAt.ToDateTime(),
             GenerationStopped = finished.GenerationStoppedAt.ToDateTime(),
+            MeasurementsLost = finished.MeasurementsLost || !finished.FinalBatchPublished,
             Failure = state == "failed" ? (finished.FailureReason == FailureReason.Unspecified
                 ? FailureReason.InternalError : finished.FailureReason).ToString() : null
         }, tx, cancellationToken: ct));
-        var terminal = await FinishRunAsync(connection, tx, active.Row.RunId, ct);
+        await FinishRunAsync(connection, tx, active.Row.RunId, ct);
         await tx.CommitAsync(ct);
-        await PublishFinalizationAsync(terminal, ct);
     }
 
     /// <summary>Снимает резерв отключившегося потока и останавливает остальных участников.</summary>
@@ -515,7 +509,6 @@ sealed partial class AgentConnection(NpgsqlDataSource db, AgentSessions sessions
             transaction: tx, cancellationToken: ct));
         var run = await connection.QuerySingleAsync<Guid?>(new CommandDefinition(
             "SELECT reserved_run_id FROM agents WHERE id = @Id", new { Id = agent }, tx, cancellationToken: ct));
-        RunFinalization? terminal = null;
         if (run is Guid runId)
         {
             await LockRunAsync(connection, tx, runId, ct);
@@ -524,14 +517,13 @@ sealed partial class AgentConnection(NpgsqlDataSource db, AgentSessions sessions
                 UPDATE runs SET state = CASE WHEN scheduled_start_at IS NULL THEN 'failed' ELSE 'stopping' END,
                     failure_reason = COALESCE(failure_reason, @Reason) WHERE id = @Run;
                 """, new { Run = runId, Agent = agent, Reason = reason.ToString() }, tx, cancellationToken: ct));
-            terminal = await FinishRunAsync(connection, tx, runId, ct);
+            await FinishRunAsync(connection, tx, runId, ct);
         }
 
         await connection.ExecuteAsync(new CommandDefinition("""
             UPDATE agents SET state = 'offline', reserved_run_id = NULL WHERE id = @Id
             """, new { Id = agent }, tx, cancellationToken: ct));
         await tx.CommitAsync(ct);
-        await PublishFinalizationAsync(terminal, ct);
     }
 
     /// <summary>Сериализует переходы барьера, завершения и отключения одного запуска.</summary>
@@ -540,7 +532,7 @@ sealed partial class AgentConnection(NpgsqlDataSource db, AgentSessions sessions
             new { Run = run }, tx, cancellationToken: ct));
 
     /// <summary>Завершает запуск после перехода всех назначений в терминальное состояние.</summary>
-    private static async Task<RunFinalization?> FinishRunAsync(NpgsqlConnection connection, NpgsqlTransaction tx,
+    private static async Task FinishRunAsync(NpgsqlConnection connection, NpgsqlTransaction tx,
         Guid run, CancellationToken ct)
     {
         var row = await connection.QuerySingleOrDefaultAsync<FinalRun>(new CommandDefinition("""
@@ -552,39 +544,23 @@ sealed partial class AgentConnection(NpgsqlDataSource db, AgentSessions sessions
                 AND NOT EXISTS (SELECT 1 FROM assignments WHERE run_id = r.id AND state IN ('assigned','ready','running'))
             RETURNING state AS "State", failure_reason AS "FailureReason",
                 (SELECT max(finished_at) FROM assignments WHERE run_id = r.id) AS "FinishedAt",
-                (SELECT max(generation_stopped_at) FROM assignments WHERE run_id = r.id) AS "GenerationStoppedAt"
+                (SELECT max(generation_stopped_at) FROM assignments WHERE run_id = r.id) AS "GenerationStoppedAt",
+                EXISTS (SELECT 1 FROM assignments WHERE run_id = r.id AND measurements_lost) AS "MeasurementsLost"
             """, new { Run = run }, tx, cancellationToken: ct));
         if (row is null)
         {
-            return null;
+            return;
         }
 
-        return new RunFinalization
+        await RunRecovery.EnqueueAsync(connection, tx, new RunFinalization
         {
             RunId = run.ToString(),
             State = row.State switch { "failed" => RunState.Failed, "cancelled" => RunState.Stopped, _ => RunState.Completed },
             FailureReason = Enum.TryParse<FailureReason>(row.FailureReason, out var reason) ? reason : FailureReason.Unspecified,
             FinishedAt = Timestamp.FromDateTime(row.FinishedAt),
-            GenerationStoppedAt = row.GenerationStoppedAt is DateTime stopped ? Timestamp.FromDateTime(stopped) : null
-        };
-    }
-
-    /// <summary>Передаёт терминальное состояние в Results Service с ограниченным ожиданием.</summary>
-    private async Task PublishFinalizationAsync(RunFinalization? terminal, CancellationToken ct)
-    {
-        if (terminal is null)
-        {
-            return;
-        }
-
-        try
-        {
-            await results.FinalizeRunAsync(terminal, deadline: DateTime.UtcNow.AddSeconds(2), cancellationToken: ct);
-        }
-        catch (RpcException exception)
-        {
-            logger.LogWarning("Finalization not acknowledged: {RunId} {Status}", terminal.RunId, exception.StatusCode);
-        }
+            GenerationStoppedAt = row.GenerationStoppedAt is DateTime stopped ? Timestamp.FromDateTime(stopped) : null,
+            MeasurementsLost = row.MeasurementsLost
+        }, ct);
     }
 
     /// <summary>Хранит состояние одного назначения в пределах текущего потока.</summary>
@@ -647,7 +623,8 @@ sealed partial class AgentConnection(NpgsqlDataSource db, AgentSessions sessions
     private sealed record PlannedAssignment(Guid AssignmentId, string AgentId, int AssignedRps, string State);
 
     /// <summary>Хранит терминальные метаданные по всем назначениям.</summary>
-    private sealed record FinalRun(string State, string? FailureReason, DateTime FinishedAt, DateTime? GenerationStoppedAt);
+    private sealed record FinalRun(string State, string? FailureReason, DateTime FinishedAt, DateTime? GenerationStoppedAt,
+        bool MeasurementsLost);
 
     /// <summary>Передаёт причину прекращения работы назначения в очистку сессии.</summary>
     private sealed class AssignmentException(FailureReason reason) : Exception

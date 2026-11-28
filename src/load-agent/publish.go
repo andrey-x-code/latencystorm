@@ -16,7 +16,7 @@ import (
 var errLeaseExpired = errors.New("lease expired")
 
 // launchAssignment владеет движком и очередью Kafka до ограниченного завершения доставки.
-func launchAssignment(runCtx, streamCtx context.Context, start time.Time, assignment remoteAssignment, agentID string,
+func launchAssignment(runCtx, agentCtx context.Context, start time.Time, assignment remoteAssignment, agentID string,
 	writer *kafka.Writer, started chan<- *contracts.AssignmentStarted, finished chan<- *contracts.AssignmentFinished) chan struct{} {
 	done := make(chan struct{})
 	go func() {
@@ -38,11 +38,10 @@ func launchAssignment(runCtx, streamCtx context.Context, start time.Time, assign
 			result <- value
 		}()
 
-		delivery, cancel := context.WithCancel(streamCtx)
+		delivery, cancel := context.WithCancel(agentCtx)
 		defer cancel()
 		queue := make(chan *contracts.ResultBatch, 63)
-		published := make(chan bool, 1)
-		var lost bool
+		published := make(chan deliveryOutcome, 1)
 		var sequence uint64
 		var dropped bool
 		go func() {
@@ -53,8 +52,7 @@ func launchAssignment(runCtx, streamCtx context.Context, start time.Time, assign
 				deliveryLost = deliveryLost || !ok
 				finalPublished = batch.IsFinal && ok
 			}
-			lost = deliveryLost
-			published <- finalPublished
+			published <- deliveryOutcome{lost: deliveryLost, finalPublished: finalPublished}
 		}()
 		for interval := range generation.Intervals() {
 			sequence++
@@ -90,13 +88,19 @@ func launchAssignment(runCtx, streamCtx context.Context, start time.Time, assign
 		}
 		queue <- final
 		close(queue)
-		finalPublished := <-published
+		outcome := <-published
 		finished <- &contracts.AssignmentFinished{RunId: prepare.RunId, AssignmentId: prepare.AssignmentId,
 			State: state, FailureReason: reason, GenerationStoppedAt: final.Summary.GenerationStoppedAt,
 			FinishedAt: final.Summary.FinishedAt, FinalSequence: sequence,
-			MeasurementsLost: final.MeasurementsLost || lost, FinalBatchPublished: finalPublished}
+			MeasurementsLost: dropped || value.MeasurementsLost || outcome.lost, FinalBatchPublished: outcome.finalPublished}
 	}()
 	return done
+}
+
+// deliveryOutcome передаёт владельцу очереди итог публикации после её закрытия.
+type deliveryOutcome struct {
+	lost           bool
+	finalPublished bool
 }
 
 // publishBatch повторяет неизменяемый пакет с теми же ключом, sequence и временем.
@@ -110,20 +114,24 @@ func publishBatch(ctx context.Context, writer *kafka.Writer, batch *contracts.Re
 	}
 	message := kafka.Message{Key: []byte(batch.AssignmentId), Value: payload, Time: batch.Interval.EndAt.AsTime(),
 		Headers: []kafka.Header{{Key: "content-type", Value: []byte("application/json")}}}
-	for attempt := range 3 {
-		call, cancel := context.WithTimeout(ctx, 2*time.Second)
+	budget, stop := context.WithTimeout(ctx, 30*time.Second)
+	defer stop()
+	backoff := 100 * time.Millisecond
+	for budget.Err() == nil {
+		call, cancel := context.WithTimeout(budget, 2*time.Second)
 		err := writer.WriteMessages(call, message)
 		cancel()
 		if err == nil {
 			return true
 		}
-		if attempt < 2 {
-			select {
-			case <-ctx.Done():
-				return false
-			case <-time.After(time.Duration(100<<attempt) * time.Millisecond):
-			}
+		timer := time.NewTimer(backoff)
+		select {
+		case <-budget.Done():
+			timer.Stop()
+			return false
+		case <-timer.C:
 		}
+		backoff = min(2*backoff, time.Second)
 	}
 	return false
 }

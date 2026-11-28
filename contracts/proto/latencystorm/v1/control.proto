@@ -137,6 +137,7 @@ message RunFinalization {
   FailureReason failure_reason = 3;
   google.protobuf.Timestamp generation_stopped_at = 4;
   google.protobuf.Timestamp finished_at = 5;
+  bool measurements_lost = 6; // Delivery loss known to the coordinator even if the final batch is missing.
 }
 message ManifestAccepted {
   string run_id = 1;
