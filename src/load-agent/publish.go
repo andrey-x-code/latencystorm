@@ -3,10 +3,14 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	contracts "github.com/andrey-x-code/latencystorm/contracts/go/gen/latencystorm/v1"
+	common "github.com/andrey-x-code/latencystorm/src/go-common"
 	"github.com/andrey-x-code/latencystorm/src/load-agent/internal/engine"
 	"github.com/segmentio/kafka-go"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -15,14 +19,48 @@ import (
 
 var errLeaseExpired = errors.New("lease expired")
 
+// agentMetrics хранит агрегаты процесса и ссылку на текущий буфер публикации.
+type agentMetrics struct {
+	engine                     engine.Metrics
+	mu                         sync.Mutex
+	queue                      <-chan *contracts.ResultBatch
+	published, failed, dropped atomic.Uint64
+}
+
+// setQueue обновляет источник метрики размера буфера на время назначения.
+func (metrics *agentMetrics) setQueue(queue <-chan *contracts.ResultBatch) {
+	metrics.mu.Lock()
+	metrics.queue = queue
+	metrics.mu.Unlock()
+}
+
+// write выводит состояние генерации и доставки без меток назначения.
+func (metrics *agentMetrics) write(writer io.Writer) {
+	metrics.mu.Lock()
+	depth := len(metrics.queue)
+	metrics.mu.Unlock()
+	metrics.engine.Write(writer)
+	common.Metric(writer, "latencystorm_generator_queue_size", "gauge", depth)
+	common.Metric(writer, "latencystorm_generator_published_total", "counter", metrics.published.Load())
+	common.Metric(writer, "latencystorm_generator_publish_errors_total", "counter", metrics.failed.Load())
+	common.Metric(writer, "latencystorm_generator_queue_dropped_total", "counter", metrics.dropped.Load())
+}
+
 // launchAssignment владеет движком и очередью Kafka до ограниченного завершения доставки.
 func launchAssignment(runCtx, agentCtx context.Context, start time.Time, assignment remoteAssignment, agentID string,
-	writer *kafka.Writer, started chan<- *contracts.AssignmentStarted, finished chan<- *contracts.AssignmentFinished) chan struct{} {
+	writer *kafka.Writer, metrics *agentMetrics,
+	started chan<- *contracts.AssignmentStarted, finished chan<- *contracts.AssignmentFinished) chan struct{} {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		prepare := assignment.prepare
-		generation := engine.New()
+		generation := engine.NewMeasured(&metrics.engine)
+		log := common.Logger("load-agent").With(
+			"runId", prepare.RunId,
+			"assignmentId", prepare.AssignmentId,
+			"agentId", agentID,
+		)
+		log.Info("assignment accepted for execution")
 		result := make(chan engine.Result, 1)
 		go func() {
 			timer := time.NewTimer(time.Until(start))
@@ -41,6 +79,8 @@ func launchAssignment(runCtx, agentCtx context.Context, start time.Time, assignm
 		delivery, cancel := context.WithCancel(agentCtx)
 		defer cancel()
 		queue := make(chan *contracts.ResultBatch, 63)
+		metrics.setQueue(queue)
+		defer metrics.setQueue(nil)
 		published := make(chan deliveryOutcome, 1)
 		var sequence uint64
 		var dropped bool
@@ -49,6 +89,11 @@ func launchAssignment(runCtx, agentCtx context.Context, start time.Time, assignm
 			for batch := range queue {
 				batch.MeasurementsLost = batch.MeasurementsLost || deliveryLost
 				ok := publishBatch(delivery, writer, batch)
+				if ok {
+					metrics.published.Add(1)
+				} else {
+					metrics.failed.Add(1)
+				}
 				deliveryLost = deliveryLost || !ok
 				finalPublished = batch.IsFinal && ok
 			}
@@ -59,6 +104,7 @@ func launchAssignment(runCtx, agentCtx context.Context, start time.Time, assignm
 			batch := resultBatch(prepare, agentID, sequence, interval)
 			batch.MeasurementsLost = dropped
 			if len(queue) >= cap(queue)-1 {
+				metrics.dropped.Add(1)
 				dropped = true
 				continue
 			}
@@ -89,6 +135,8 @@ func launchAssignment(runCtx, agentCtx context.Context, start time.Time, assignm
 		queue <- final
 		close(queue)
 		outcome := <-published
+		log.Info("assignment finished", "state", state.String(), "finalBatchPublished", outcome.finalPublished,
+			"measurementsLost", dropped || value.MeasurementsLost || outcome.lost)
 		finished <- &contracts.AssignmentFinished{RunId: prepare.RunId, AssignmentId: prepare.AssignmentId,
 			State: state, FailureReason: reason, GenerationStoppedAt: final.Summary.GenerationStoppedAt,
 			FinishedAt: final.Summary.FinishedAt, FinalSequence: sequence,

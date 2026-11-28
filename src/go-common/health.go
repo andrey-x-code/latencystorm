@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -36,7 +38,9 @@ func Healthcheck() bool {
 	}
 	return true
 }
-func Endpoints(mux *http.ServeMux, service string, state *Readiness, requests *atomic.Uint64) {
+
+// Endpoints регистрирует диагностику сервиса и дополняет общие метрики прикладными.
+func Endpoints(mux *http.ServeMux, service string, state *Readiness, writeExtra func(io.Writer)) {
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]string{"status": "alive", "service": service})
@@ -55,10 +59,20 @@ func Endpoints(mux *http.ServeMux, service string, state *Readiness, requests *a
 			ready = 1
 		}
 		fmt.Fprintf(w, "# HELP latencystorm_service_ready Dependency readiness.\n# TYPE latencystorm_service_ready gauge\nlatencystorm_service_ready{service=%q} %d\n", service, ready)
-		if requests != nil {
-			fmt.Fprintf(w, "# HELP latencystorm_demo_requests_total Target requests.\n# TYPE latencystorm_demo_requests_total counter\nlatencystorm_demo_requests_total %d\n", requests.Load())
+		var memory runtime.MemStats
+		runtime.ReadMemStats(&memory)
+		Metric(w, "go_goroutines", "gauge", runtime.NumGoroutine())
+		Metric(w, "go_memstats_heap_alloc_bytes", "gauge", memory.HeapAlloc)
+		Metric(w, "latencystorm_go_gc_cycles_total", "counter", memory.NumGC)
+		if writeExtra != nil {
+			writeExtra(w)
 		}
 	})
+}
+
+// Metric выводит числовой ряд без меток. Имена и типы задаются в коде.
+func Metric(writer io.Writer, name, kind string, value any) {
+	fmt.Fprintf(writer, "# TYPE %s %s\n%s %v\n", name, kind, name, value)
 }
 
 // Run owns the server and optional dependency monitor; both stop before returning.

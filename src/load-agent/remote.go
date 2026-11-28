@@ -27,7 +27,7 @@ type remoteAssignment struct {
 
 // connectAgent принимает команды в одной горутине и сериализует исходящие сообщения.
 func connectAgent(parent context.Context, client contracts.AgentControlClient, agentID, sessionID, broker string,
-	writer *kafka.Writer, readiness *common.Readiness) error {
+	writer *kafka.Writer, readiness *common.Readiness, metrics *agentMetrics) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	defer readiness.Set(false)
@@ -199,6 +199,7 @@ func connectAgent(parent context.Context, client contracts.AgentControlClient, a
 					*active,
 					agentID,
 					writer,
+					metrics,
 					started,
 					finished,
 				)
@@ -223,6 +224,7 @@ func connectAgent(parent context.Context, client contracts.AgentControlClient, a
 						*active,
 						agentID,
 						writer,
+						metrics,
 						started,
 						finished,
 					)

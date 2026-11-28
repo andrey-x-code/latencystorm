@@ -3,7 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	common "github.com/andrey-x-code/latencystorm/src/go-common"
+	"io"
 	"math"
 	"math/rand/v2"
 	"net/http"
@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"sync/atomic"
 	"time"
+
+	common "github.com/andrey-x-code/latencystorm/src/go-common"
 )
 
 type settings struct {
@@ -82,8 +84,19 @@ func main() {
 	state := &common.Readiness{}
 	requests := &atomic.Uint64{}
 	mux := http.NewServeMux()
-	common.Endpoints(mux, "demo-target", state, requests)
-	mux.HandleFunc("/", target(config, requests))
+	var duration common.DurationHistogram
+	common.Endpoints(mux, "demo-target", state, func(writer io.Writer) {
+		common.Metric(writer, "latencystorm_demo_requests_total", "counter", requests.Load())
+		duration.Write(writer, "latencystorm_demo_request_duration_seconds")
+	})
+	handler := target(config, requests)
+	mux.HandleFunc("/", func(writer http.ResponseWriter, request *http.Request) {
+		start := time.Now()
+		handler(writer, request)
+		if request.Context().Err() == nil {
+			duration.Observe(time.Since(start))
+		}
+	})
 	log.Info("service starting", "delayMs", config.delay.Milliseconds(), "statusCode", config.status, "errorRate", config.errorRate)
 	if err := common.Run(mux, state, log, nil); err != nil {
 		log.Error("service failed", "error", err)

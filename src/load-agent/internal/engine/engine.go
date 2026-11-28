@@ -13,6 +13,7 @@ import (
 type Engine struct {
 	intervals chan Interval
 	used      atomic.Bool
+	metrics   *Metrics
 }
 
 // New создаёт движок; очередь вмещает до 16 секунд измерений независимо от длительности запуска.
@@ -83,6 +84,10 @@ func (e *Engine) runScheduled(ctx context.Context, config Config, execute func(c
 	active := 0
 	nextSlot := uint64(0)
 	generating := true
+	metrics := e.metrics
+	if metrics != nil {
+		metrics.targetRPS.Store(uint64(config.RPS))
+	}
 	var drainDeadline time.Time
 	stopSignal := ctx.Done()
 	timer := time.NewTimer(0)
@@ -93,6 +98,10 @@ func (e *Engine) runScheduled(ctx context.Context, config Config, execute func(c
 		count := min(result.PlannedRequests, slotsBefore(at.Sub(start), config.RPS))
 		if count <= nextSlot {
 			return
+		}
+		if metrics != nil {
+			metrics.late.Add(count - nextSlot)
+			metrics.lag.Observe(nowTime().Sub(start.Add(slotOffset(nextSlot, config.RPS))))
 		}
 		missed := count - nextSlot
 		interval.Counters.Scheduled += missed
@@ -123,6 +132,9 @@ func (e *Engine) runScheduled(ctx context.Context, config Config, execute func(c
 		flush(at)
 		skipUntil(at)
 		generating = false
+		if metrics != nil {
+			metrics.targetRPS.Store(0)
+		}
 		stopSignal = nil
 		result.Stopped = manual
 		result.GenerationStoppedAt = start.UTC().Add(at.Sub(start))
@@ -155,6 +167,10 @@ func (e *Engine) runScheduled(ctx context.Context, config Config, execute func(c
 					due = result.PlannedRequests - 1
 				}
 				missed := due - nextSlot
+				if metrics != nil {
+					metrics.late.Add(missed)
+					metrics.lag.Observe(now.Sub(start.Add(slotOffset(nextSlot, config.RPS))))
+				}
 				interval.Counters.Scheduled += missed + 1
 				interval.Counters.Skipped += missed
 				result.Totals.Scheduled += missed + 1
@@ -162,10 +178,17 @@ func (e *Engine) runScheduled(ctx context.Context, config Config, execute func(c
 				nextSlot = due + 1
 				if active < config.MaxConcurrency {
 					active++
+					if metrics != nil {
+						metrics.active.Store(uint64(active))
+						metrics.started.Add(1)
+					}
 					interval.Counters.Started++
 					result.Totals.Started++
 					go func() { outcomes <- execute(requestsCtx, client, config) }()
 				} else {
+					if metrics != nil {
+						metrics.limited.Add(1)
+					}
 					interval.Counters.Skipped++
 					result.Totals.Skipped++
 				}
@@ -193,6 +216,10 @@ func (e *Engine) runScheduled(ctx context.Context, config Config, execute func(c
 		case item := <-outcomes:
 			flush(nowTime())
 			active--
+			if metrics != nil {
+				metrics.active.Store(uint64(active))
+				metrics.recordOutcome(item)
+			}
 			interval.add(item)
 			addOutcome(&result.Totals, item)
 		case <-timer.C:
