@@ -7,8 +7,8 @@ import time
 from urllib.error import HTTPError
 from urllib.request import urlopen
 
-from stage05 import CONTROL, ROOT, api, wait_run_state
-from stage07 import require, result
+from run_lifecycle import CONTROL, ROOT, api, wait_run_state
+from agent_distribution import require, result
 
 
 def wait_for(read, ready, timeout=60):
@@ -27,7 +27,7 @@ def wait_for(read, ready, timeout=60):
 
 def new_run(duration):
     scenario = api("/scenarios", "POST", {
-        "name": "stage08-smoke", "method": "GET", "url": "http://demo-target:8080/",
+        "name": "failure-recovery-smoke", "method": "GET", "url": "http://demo-target:8080/",
         "headers": {}, "targetRps": 30, "durationSeconds": duration,
         "requestTimeoutMs": 1000, "concurrencyLimit": 8,
     })
@@ -54,7 +54,7 @@ def kafka_unready():
 
 def smoke(project, env_file="deploy/compose/.env.example"):
     compose = ["docker", "compose", "-p", project, "--env-file", env_file,
-               "-f", "deploy/compose/compose.yaml", "-f", "deploy/compose/compose.stage07.yaml"]
+               "-f", "deploy/compose/compose.yaml", "-f", "deploy/compose/compose.multi-agent.yaml"]
 
     def command(*args):
         subprocess.run(compose + list(args), cwd=ROOT, check=True, timeout=60)
@@ -104,5 +104,5 @@ def smoke(project, env_file="deploy/compose/.env.example"):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--project", default="latencystorm-stage08")
+    parser.add_argument("--project", default="latencystorm-failure-recovery")
     smoke(parser.parse_args().project)

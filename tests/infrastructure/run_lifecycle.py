@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify stage 5 runs from the REST API to persisted Kafka measurements."""
+"""Verify run lifecycle from the REST API to persisted Kafka measurements."""
 
 import argparse
 import json
@@ -31,10 +31,10 @@ def api(path: str, method: str = "GET", body: dict | None = None) -> dict:
 
 def new_run(duration: int) -> UUID:
     scenario = api("/scenarios", "POST", {
-        "name": "stage05-smoke",
+        "name": "run-lifecycle-smoke",
         "method": "GET",
         "url": "http://demo-target:8080/",
-        "headers": {"X-Smoke": "stage05"},
+        "headers": {"X-Smoke": "run_lifecycle"},
         "targetRps": TARGET_RPS,
         "durationSeconds": duration,
         "requestTimeoutMs": 1000,
@@ -113,14 +113,14 @@ def smoke(project: str) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--project", default="latencystorm-stage05")
+    parser.add_argument("--project", default="latencystorm-run-lifecycle")
     args = parser.parse_args()
     try:
         smoke(args.project)
     except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
         print(f"ERROR: {error}", file=sys.stderr)
         return 1
-    print("PASS: stage 5 completed, stopped and pre-start stop.")
+    print("PASS: completed, stopped and pre-start stop.")
     return 0
 
 

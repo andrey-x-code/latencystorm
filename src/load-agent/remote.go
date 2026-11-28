@@ -42,7 +42,7 @@ func connectAgent(parent context.Context, client contracts.AgentControlClient, a
 	watchdog := time.AfterFunc(8*time.Second, cancel)
 	defer watchdog.Stop()
 	if err := send(&contracts.AgentMessage{Payload: &contracts.AgentMessage_Register{Register: &contracts.RegisterAgent{
-		ProtocolVersion: 1, AgentVersion: "stage-05",
+		ProtocolVersion: 1, AgentVersion: "v1",
 	}}}); err != nil {
 		return fmt.Errorf("register agent: %w", err)
 	}

@@ -1,9 +1,9 @@
-# Контракты MVP v1
+# Контракты LatencyStorm v1
 
 - [model.proto](proto/latencystorm/v1/model.proto) — сущности, snapshot и состояния.
 - [control.proto](proto/latencystorm/v1/control.proto) — двунаправленный AgentControl и внутренний ResultsIngestion для манифеста/терминальных метаданных.
 - [results.proto](proto/latencystorm/v1/results.proto) — Kafka ResultBatch в формате ProtoJSON.
-- [Протокол](../docs/protocol-v1.md), [измерения](../docs/measurements-v1.md), [версии](../docs/toolchain.md).
+- [Архитектура и измерения](../docs/architecture.md), [версии инструментов](toolchain.env).
 - [Пример Kafka-пакета](events/examples/result-batch.v1.json).
 
 ## Проверка и генерация
@@ -32,4 +32,4 @@ dotnet build tests/contracts/csharp/ContractCheck.csproj --no-restore
 dotnet run --no-build --project tests/contracts/csharp/ContractCheck.csproj -- contracts/events/examples/result-batch.v1.json .artifacts/csharp.json
 ~~~
 
-Перед локальным запуском создайте .artifacts. Go-модуль содержит только типы; кросс-языковые тесты находятся в tests/contracts/go и временно копируются в модуль контейнерной проверкой. Версии протокола нельзя менять только в одном языке. Бизнес-валидация полей, идемпотентность, state machines и хранение реализуются на соответствующих следующих этапах.
+Перед локальным запуском создайте `.artifacts`. Кросс-языковые Go-тесты из `tests/contracts/go` временно копируются в модуль контейнерной проверкой. Обновляйте версии протокола и потребителей синхронно.

@@ -10,12 +10,12 @@ import time
 from urllib.error import HTTPError
 from urllib.request import urlopen
 
-from stage05 import HOST, ROOT, api, wait_run_state
+from run_lifecycle import HOST, ROOT, api, wait_run_state
 
 
 def new_run(rps: int) -> str:
     scenario = api("/scenarios", "POST", {
-        "name": "stage07-smoke",
+        "name": "agent-distribution-smoke",
         "method": "GET",
         "url": "http://demo-target:8080/",
         "headers": {},
@@ -77,14 +77,14 @@ def check_completed(rps: int, shares: list[int]) -> None:
 
 def smoke(project: str) -> None:
     compose = ["docker", "compose", "-p", project, "--env-file", "deploy/compose/.env.example",
-               "-f", "deploy/compose/compose.yaml", "-f", "deploy/compose/compose.stage07.yaml"]
+               "-f", "deploy/compose/compose.yaml", "-f", "deploy/compose/compose.multi-agent.yaml"]
     check_completed(300, [100, 100, 100])
     check_completed(301, [101, 100, 100])
     check_completed(2, [1, 1])
 
     def recreate_agent(broker: str) -> None:
         subprocess.run(compose + ["up", "-d", "--no-deps", "--wait", "load-agent-03"],
-                       env={**os.environ, "STAGE07_AGENT03_BROKER": broker}, cwd=ROOT, check=True, timeout=90)
+                       env={**os.environ, "AGENT03_KAFKA_BROKERS": broker}, cwd=ROOT, check=True, timeout=90)
 
     recreate_agent("kafka:1")
     try:
@@ -101,6 +101,6 @@ def smoke(project: str) -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--project", default="latencystorm-stage07")
+    parser.add_argument("--project", default="latencystorm-agent-distribution")
     smoke(parser.parse_args().project)
     print("PASS: distribution, shared start, reports, preparation rejection, and reserve reuse.")
