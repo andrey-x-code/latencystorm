@@ -3,7 +3,7 @@
 - [model.proto](proto/latencystorm/v1/model.proto) — сущности, snapshot и состояния.
 - [control.proto](proto/latencystorm/v1/control.proto) — двунаправленный AgentControl и внутренний ResultsIngestion для манифеста/терминальных метаданных.
 - [results.proto](proto/latencystorm/v1/results.proto) — Kafka ResultBatch в формате ProtoJSON.
-- [Архитектура и измерения](../docs/architecture.md), [версии инструментов](toolchain.env).
+- [Архитектура и измерения](../docs/ru/architecture_ru.md), [версии инструментов](toolchain.env).
 - [Пример Kafka-пакета](events/examples/result-batch.v1.json).
 
 ## Проверка и генерация
