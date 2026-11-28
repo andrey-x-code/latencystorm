@@ -9,8 +9,8 @@ from urllib.error import URLError
 from urllib.request import urlopen
 from uuid import UUID
 
-import stage05
-from stage07 import require
+import run_lifecycle
+from agent_distribution import require
 
 
 def sample(prometheus: str, expression: str) -> float:
@@ -46,15 +46,15 @@ def smoke(prometheus: str, slow: bool) -> None:
     consumed = "latencystorm_results_processed_total"
     expressions = (target_count, target_sum, started, skipped, consumed)
     before = {name: measure(name) for name in expressions}
-    scenario = stage05.api("/scenarios", "POST", {
-        "name": "stage09-smoke", "method": "GET", "url": "http://demo-target:8080/",
+    scenario = run_lifecycle.api("/scenarios", "POST", {
+        "name": "observability-smoke", "method": "GET", "url": "http://demo-target:8080/",
         "targetRps": 60, "durationSeconds": 15, "headers": {},
         "requestTimeoutMs": 1000, "concurrencyLimit": 1,
     })
-    run_id = UUID(stage05.api("/runs", "POST", {"scenarioId": scenario["id"]})["id"])
+    run_id = UUID(run_lifecycle.api("/runs", "POST", {"scenarioId": scenario["id"]})["id"])
     wait_until(lambda: measure("sum(latencystorm_generator_target_rps)") == 60,
                "The assigned RPS was not scraped during generation")
-    stage05.wait_run_state(run_id, "completed")
+    run_lifecycle.wait_run_state(run_id, "completed")
     wait_until(lambda: measure("sum(latencystorm_generator_target_rps)") == 0 and
                measure(target_count) > before[target_count] and measure(consumed) > before[consumed],
                "Final metrics were not scraped")
@@ -74,9 +74,9 @@ def smoke(prometheus: str, slow: bool) -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--control", default=stage05.CONTROL)
+    parser.add_argument("--control", default=run_lifecycle.CONTROL)
     parser.add_argument("--prometheus", default="http://127.0.0.1:9090")
     parser.add_argument("--slow", action="store_true")
     args = parser.parse_args()
-    stage05.CONTROL = args.control
+    run_lifecycle.CONTROL = args.control
     smoke(args.prometheus, args.slow)

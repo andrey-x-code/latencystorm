@@ -71,7 +71,7 @@ public static class ServiceHost
             $"latencystorm_service_ready{{service=\"{serviceName}\"}} {(state.Ready ? 1 : 0).ToString(CultureInfo.InvariantCulture)}\n" +
             metrics.Render(),
             "text/plain; version=0.0.4"));
-        app.MapGet("/", () => Results.Ok(new { service = serviceName, stage = "infrastructure" }));
+        app.MapGet("/", () => Results.Ok(new { service = serviceName }));
         configure?.Invoke(app);
         await app.RunAsync();
     }

@@ -12,5 +12,5 @@ services:
       service: load-agent
     environment:
       AGENT_ID: agent-03
-      KAFKA_BROKERS: ${STAGE07_AGENT03_BROKER:-kafka:9092}
+      KAFKA_BROKERS: ${AGENT03_KAFKA_BROKERS:-kafka:9092}
     ports: !reset []

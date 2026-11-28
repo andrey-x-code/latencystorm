@@ -10,7 +10,7 @@ from urllib.request import urlopen
 from urllib.error import URLError
 from uuid import uuid4
 
-from stage05 import HOST, ROOT
+from run_lifecycle import HOST, ROOT
 
 COMPLETED = "ASSIGNMENT_STATE_COMPLETED"
 
@@ -135,10 +135,10 @@ WHERE run_id = :'run' AND reason IN ('UnsupportedVersion', 'MalformedPayload');
             "Report changed after restart")
     require(get(gap)["counters"] == before and get(gap)["reportState"] == "Incomplete",
             "Late packet promoted the expired report")
-    print("PASS: stage 6 aggregation, deduplication, deadline, quarantine and restart.")
+    print("PASS: report aggregation, deduplication, deadline, quarantine and restart.")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--project", default="latencystorm-stage06")
+    parser.add_argument("--project", default="latencystorm-report-ingestion")
     smoke(parser.parse_args().project)
