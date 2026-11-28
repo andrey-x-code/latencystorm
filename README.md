@@ -103,6 +103,37 @@ LatencyStorm — платформа для распределённого наг
 
 Этап 9 добавляет метрики Prometheus для всех сервисов. [Метрики и диагностические запросы](docs/stage-09-v1.md).
 
+### Локальный запуск MVP
+
+Понадобятся Docker с Linux-контейнерами, Docker Compose 2.24.4 или новее и свободные порты `8080–8083` и `9090`. Для проверок нужен Python 3.10+. SDK .NET и Go входят в образы сборки.
+
+Из корня репозитория выполните в PowerShell:
+
+```powershell
+$stack = @('-p', 'latencystorm-stage10', '--env-file', 'deploy/compose/.env.example', '-f', 'deploy/compose/compose.yaml', '-f', 'deploy/compose/compose.stage07.yaml')
+docker compose @stack up --build -d --wait --wait-timeout 180
+```
+
+Отправьте сценарий к Demo Target и запустите его. Control API делит 300 RPS между тремя свободными агентами.
+
+```powershell
+$control = 'http://127.0.0.1:8080'
+$scenario = Invoke-RestMethod "$control/scenarios" -Method Post -ContentType 'application/json' -Body (@{
+    name = 'demo-300-rps'; method = 'GET'; url = 'http://demo-target:8080/'
+    headers = @{}; targetRps = 300; durationSeconds = 20
+    requestTimeoutMs = 1000; concurrencyLimit = 32
+} | ConvertTo-Json)
+$run = Invoke-RestMethod "$control/runs" -Method Post -ContentType 'application/json' -Body (@{
+    scenarioId = $scenario.id
+} | ConvertTo-Json)
+Invoke-RestMethod "$control/runs/$($run.id)"
+Invoke-RestMethod "http://127.0.0.1:8081/runs/$($run.id)/report"
+```
+
+Повторите запрос отчёта до состояния `Complete` или `Incomplete`. Для досрочной остановки отправьте `POST /runs/{id}/stop`. Полный прогон с отказами, расшифровка состояний и ограничения стенда описаны в [проверке MVP](docs/stage-10-v1.md).
+
+Остановите окружение командой `docker compose @stack down`. Именованные тома PostgreSQL и Prometheus сохранятся.
+
 | Компонент | Технология | Назначение |
 | --- | --- | --- |
 | Control API | C# / ASP.NET Core | Управление сценариями и запусками, распределение работы между агентами, отслеживание состояния |

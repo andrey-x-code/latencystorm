@@ -4,15 +4,14 @@
 import argparse
 from datetime import datetime, timedelta, timezone
 import json
-from pathlib import Path
 import subprocess
 import time
 from urllib.request import urlopen
 from urllib.error import URLError
 from uuid import uuid4
 
+from stage05 import HOST, ROOT
 
-ROOT = Path(__file__).resolve().parents[2]
 COMPLETED = "ASSIGNMENT_STATE_COMPLETED"
 
 
@@ -21,7 +20,7 @@ def timestamp(value):
 
 
 def get(run, endpoint="report"):
-    with urlopen(f"http://127.0.0.1:8081/runs/{run}/{endpoint}", timeout=5) as response:
+    with urlopen(f"http://{HOST}:8081/runs/{run}/{endpoint}", timeout=5) as response:
         return json.load(response)
 
 
@@ -45,7 +44,7 @@ def wait_ready(port):
     deadline = time.monotonic() + 60
     while time.monotonic() < deadline:
         try:
-            with urlopen(f"http://127.0.0.1:{port}/ready", timeout=3) as response:
+            with urlopen(f"http://{HOST}:{port}/ready", timeout=3) as response:
                 if response.status == 200:
                     return
         except (URLError, OSError):
@@ -54,8 +53,8 @@ def wait_ready(port):
     raise RuntimeError(f"Service on port {port} did not become ready")
 
 
-def smoke(project):
-    compose = ["docker", "compose", "-p", project, "--env-file", "deploy/compose/.env.example",
+def smoke(project, env_file="deploy/compose/.env.example"):
+    compose = ["docker", "compose", "-p", project, "--env-file", env_file,
                "-f", "deploy/compose/compose.yaml"]
 
     def run_command(args, data=None, timeout=45):
@@ -117,11 +116,17 @@ def smoke(project):
 
     invalid, other, other_start = fixture(1, 120)
     bad = batch(invalid, other, other_start, 1, 2, True)
-    publish(other, {**bad, "schemaVersion": 2}, bad)
+    publish(other, {**bad, "schemaVersion": 2}, {**bad, "counters": "malformed"}, bad)
     publish(agent, batch(gap, agent, start, 1, 2))
     report = wait_report(invalid, lambda value: value["counters"] is not None)
     require(report["reportState"] == "Incomplete" and "InvalidBatch" in report["reasons"],
             "Invalid schema was not recorded or blocked the next valid batch")
+    run_command(["exec", "-T", "postgres", "psql", "-X", "-U", "postgres", "-d", "results",
+                 "-v", "ON_ERROR_STOP=1", "-v", f"run={invalid}"], """
+SELECT 1 / ((count(DISTINCT reason) = 2)::int)
+FROM rejected_results
+WHERE run_id = :'run' AND reason IN ('UnsupportedVersion', 'MalformedPayload');
+""")
 
     run_command(["restart", "results-service", "control-api"])
     wait_ready(8080)

@@ -10,7 +10,7 @@ import time
 from urllib.error import HTTPError
 from urllib.request import urlopen
 
-from stage05 import ROOT, api, wait_run_state
+from stage05 import HOST, ROOT, api, wait_run_state
 
 
 def new_run(rps: int) -> str:
@@ -35,7 +35,7 @@ def new_run(rps: int) -> str:
 
 
 def result(path: str) -> dict:
-    with urlopen(f"http://127.0.0.1:8081{path}", timeout=5) as response:
+    with urlopen(f"http://{HOST}:8081{path}", timeout=5) as response:
         return json.load(response)
 
 

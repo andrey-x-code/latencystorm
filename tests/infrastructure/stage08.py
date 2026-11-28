@@ -5,8 +5,9 @@ import argparse
 import subprocess
 import time
 from urllib.error import HTTPError
+from urllib.request import urlopen
 
-from stage05 import ROOT, api, wait_run_state
+from stage05 import CONTROL, ROOT, api, wait_run_state
 from stage07 import require, result
 
 
@@ -41,8 +42,18 @@ def report(run, state, run_state):
                     lambda value: value["reportState"] == state and value["runState"] == run_state, 70)
 
 
-def smoke(project):
-    compose = ["docker", "compose", "-p", project, "--env-file", "deploy/compose/.env.example",
+def kafka_unready():
+    try:
+        with urlopen(f"{CONTROL}/ready", timeout=3):
+            return False
+    except HTTPError as error:
+        if error.code != 503:
+            raise
+        return True
+
+
+def smoke(project, env_file="deploy/compose/.env.example"):
+    compose = ["docker", "compose", "-p", project, "--env-file", env_file,
                "-f", "deploy/compose/compose.yaml", "-f", "deploy/compose/compose.stage07.yaml"]
 
     def command(*args):
@@ -70,15 +81,15 @@ def smoke(project):
     stopped = report(interrupted, "Complete", "Failed")
     require(int(stopped["counters"]["scheduled"]) < 600, f"Agents ignored coordinator loss: {stopped}")
 
-    recovering = new_run(8)
+    recovering = new_run(20)
     command("pause", "kafka")
     try:
-        time.sleep(4)
+        wait_for(kafka_unready, bool, timeout=15)
         require(api(f"/runs/{recovering}")["state"] == "running", "Run stopped during a transient Kafka outage")
     finally:
         command("unpause", "kafka")
     recovered = report(recovering, "Complete", "Completed")
-    require(recovered["counters"]["scheduled"] == "240", f"Unexpected recovered counters: {recovered}")
+    require(recovered["counters"]["scheduled"] == "600", f"Unexpected recovered counters: {recovered}")
 
     unavailable = new_run(4)
     command("pause", "kafka")

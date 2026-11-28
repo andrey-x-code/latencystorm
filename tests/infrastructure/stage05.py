@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -12,7 +13,8 @@ from uuid import UUID
 
 
 ROOT = Path(__file__).resolve().parents[2]
-CONTROL = "http://127.0.0.1:8080"
+HOST = os.environ.get("LATENCYSTORM_TEST_HOST", "127.0.0.1")
+CONTROL = f"http://{HOST}:8080"
 TERMINAL_STATES = {"failed", "completed", "cancelled"}
 STOP_TEST_DURATION = 60
 TARGET_RPS = 10
