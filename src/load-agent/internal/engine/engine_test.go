@@ -51,7 +51,8 @@ func TestScheduleIndependentOfResponses(t *testing.T) {
 func TestDelayedScheduler(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		config := testConfig()
-		generator := New()
+		var metrics Metrics
+		generator := NewMeasured(&metrics)
 		reads := 0
 		clock := func() time.Time {
 			reads++
@@ -72,6 +73,9 @@ func TestDelayedScheduler(t *testing.T) {
 		if result.Totals.Scheduled != 20 || result.Totals.Skipped != 3 || result.Totals.Started != 17 {
 			t.Fatalf("result: %+v", result)
 		}
+		if metrics.late.Load() != 3 || metrics.limited.Load() != 0 || metrics.started.Load() != 17 {
+			t.Fatal("scheduler metrics disagree with the observed slots")
+		}
 		var previous time.Time
 		for at := range starts {
 			if !previous.IsZero() && at.Sub(previous) < 50*time.Millisecond {
@@ -88,7 +92,8 @@ func TestConcurrencyAndDrain(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		config := testConfig()
 		config.MaxConcurrency = 1
-		generator := New()
+		var metrics Metrics
+		generator := NewMeasured(&metrics)
 		result, err := generator.run(t.Context(), config, func(ctx context.Context, _ *http.Client, _ Config) outcome {
 			<-ctx.Done()
 			return outcome{kind: "cancelled", elapsed: 2500 * time.Millisecond}
@@ -101,6 +106,10 @@ func TestConcurrencyAndDrain(t *testing.T) {
 		}
 		if result.FinishedAt.Sub(result.GenerationStoppedAt) != 500*time.Millisecond {
 			t.Fatal("drain duration changed")
+		}
+		if metrics.limited.Load() != 19 || metrics.cancelled.Load() != 1 ||
+			metrics.active.Load() != 0 || metrics.targetRPS.Load() != 0 {
+			t.Fatal("concurrency and drain metrics disagree with the result")
 		}
 		assertIntervals(t, generator, result)
 	})

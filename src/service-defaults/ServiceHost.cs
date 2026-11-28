@@ -57,6 +57,7 @@ public static class ServiceHost
 
         builder.Services.AddSingleton(NpgsqlDataSource.Create(database));
         builder.Services.AddSingleton(new DependencyState(serviceName));
+        builder.Services.AddSingleton<MetricsEndpoint>();
         builder.Services.AddHostedService<DependencyMonitor>();
         configureServices(builder.Services);
         var app = builder.Build();
@@ -64,14 +65,46 @@ public static class ServiceHost
         app.MapGet("/ready", (DependencyState state) => state.Ready
             ? Results.Ok(new { status = "ready", service = serviceName })
             : Results.Json(new { status = "not_ready", service = serviceName }, statusCode: 503));
-        app.MapGet("/metrics", (DependencyState state) => Results.Text(
+        app.MapGet("/metrics", (DependencyState state, MetricsEndpoint metrics) => Results.Text(
             "# HELP latencystorm_service_ready Dependencies and migrations ready.\n" +
             "# TYPE latencystorm_service_ready gauge\n" +
-            $"latencystorm_service_ready{{service=\"{serviceName}\"}} {(state.Ready ? 1 : 0).ToString(CultureInfo.InvariantCulture)}\n",
+            $"latencystorm_service_ready{{service=\"{serviceName}\"}} {(state.Ready ? 1 : 0).ToString(CultureInfo.InvariantCulture)}\n" +
+            metrics.Render(),
             "text/plain; version=0.0.4"));
         app.MapGet("/", () => Results.Ok(new { service = serviceName, stage = "infrastructure" }));
         configure?.Invoke(app);
         await app.RunAsync();
+    }
+}
+
+/// <summary>Собирает снимок числовых рядов с фиксированными именами и без меток запуска.</summary>
+public sealed class MetricsEndpoint
+{
+    private readonly List<Action<StringBuilder>> sources = [];
+
+    /// <summary>Регистрирует источник при настройке приложения до запуска хоста.</summary>
+    public void Add(Action<StringBuilder> source) => sources.Add(source);
+
+    /// <summary>Выводит значение числового ряда в инвариантном формате.</summary>
+    public static void Write<T>(StringBuilder buffer, string name, string kind, T value) where T : IFormattable
+    {
+        buffer.Append("# TYPE ").Append(name).Append(' ').Append(kind).Append('\n');
+        buffer.Append(name).Append(' ').Append(value.ToString(null, CultureInfo.InvariantCulture)).Append('\n');
+    }
+
+    /// <summary>Формирует метрики CLR и зарегистрированных источников.</summary>
+    public string Render()
+    {
+        var buffer = new StringBuilder();
+        Write(buffer, "latencystorm_dotnet_managed_memory_bytes", "gauge", GC.GetTotalMemory(false));
+        Write(buffer, "latencystorm_dotnet_gc_gen2_collections_total", "counter", GC.CollectionCount(2));
+        Write(buffer, "latencystorm_dotnet_threadpool_threads", "gauge", ThreadPool.ThreadCount);
+        foreach (var source in sources)
+        {
+            source(buffer);
+        }
+
+        return buffer.ToString();
     }
 }
 

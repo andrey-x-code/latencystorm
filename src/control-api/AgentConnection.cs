@@ -42,6 +42,13 @@ sealed class AgentSessions
     /// <summary>Возвращает снимок зарегистрированных потоков для выбора агентов в БД.</summary>
     public Guid[] ReadyIds() => sessions.Values.Where(id => id != Guid.Empty).ToArray();
 
+    /// <summary>Возвращает число зарезервированных сессий и число зарегистрированных агентов в одном снимке.</summary>
+    public (int Connected, int Available) Counts()
+    {
+        var values = sessions.Values;
+        return (values.Count, values.Count(id => id != Guid.Empty));
+    }
+
     /// <summary>Убирает поток из выбора, сохраняя право на очистку его записи в БД.</summary>
     public void SetOffline(string agentId) => sessions[agentId] = Guid.Empty;
 
@@ -148,7 +155,7 @@ sealed partial class AgentConnection(NpgsqlDataSource db, AgentSessions sessions
         catch (AssignmentException exception)
         {
             failure = exception.Reason;
-            logger.LogWarning("Assignment ended: {RunId} {AssignmentId} {AgentId} {Reason}",
+            logger.LogWarning("Assignment ended: {runId} {assignmentId} {agentId} {Reason}",
                 active?.RunId, active?.AssignmentId, registration.AgentId, failure);
         }
         finally
@@ -402,7 +409,7 @@ sealed partial class AgentConnection(NpgsqlDataSource db, AgentSessions sessions
         }
         catch (RpcException exception) when (!ct.IsCancellationRequested)
         {
-            logger.LogWarning("Manifest not acknowledged: {RunId} {AssignmentId} {AgentId} {Status}",
+            logger.LogWarning("Manifest not acknowledged: {runId} {assignmentId} {agentId} {Status}",
                 active.RunId, active.AssignmentId, active.Row.AgentId, exception.StatusCode);
             throw new AssignmentException(FailureReason.InternalError);
         }

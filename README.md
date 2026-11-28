@@ -24,6 +24,8 @@ Stage 7 distributes the configured RPS among available agents and reports each a
 
 Stage 8 adds recovery after agent, coordinator, and Kafka failures. [Recovery behavior and verification](docs/stage-08-v1.md).
 
+Stage 9 adds Prometheus metrics for all services. [Metrics and diagnostic queries](docs/stage-09-v1.md).
+
 | Component | Technology | Responsibility |
 | --- | --- | --- |
 | Control API | C# / ASP.NET Core | Manage scenarios and runs, assign work to agents, and track execution state |
@@ -98,6 +100,8 @@ LatencyStorm — платформа для распределённого наг
 Этап 7 распределяет заданный RPS между свободными агентами и показывает вклад каждого в отчёте. [Запуск и проверка с тремя агентами](docs/stage-07-v1.md).
 
 Этап 8 добавляет восстановление после сбоев агента, координатора и Kafka. [Поведение при сбоях и проверка](docs/stage-08-v1.md).
+
+Этап 9 добавляет метрики Prometheus для всех сервисов. [Метрики и диагностические запросы](docs/stage-09-v1.md).
 
 | Компонент | Технология | Назначение |
 | --- | --- | --- |

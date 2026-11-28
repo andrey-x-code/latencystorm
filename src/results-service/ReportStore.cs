@@ -92,7 +92,8 @@ sealed class ReportStore(NpgsqlDataSource db, ILogger<ReportStore> logger)
         await transaction.CommitAsync(ct);
         if (reason is not null)
         {
-            logger.LogWarning("Result quarantined: {RunId} {Partition} {Offset} {Reason}", id, record.Partition.Value, record.Offset.Value, reason);
+            logger.LogWarning("Result quarantined: {runId} {assignmentId} {agentId} {Partition} {Offset} {Reason}",
+                id, batch?.AssignmentId, batch?.AgentId, record.Partition.Value, record.Offset.Value, reason);
         }
     }
 

@@ -5,6 +5,13 @@ using LatencyStorm.Contracts.V1;
 
 await ServiceHost.RunAsync(args, "control-api", app =>
 {
+    var sessions = app.Services.GetRequiredService<AgentSessions>();
+    app.Services.GetRequiredService<MetricsEndpoint>().Add(buffer =>
+    {
+        var (connected, available) = sessions.Counts();
+        MetricsEndpoint.Write(buffer, "latencystorm_control_grpc_sessions", "gauge", connected);
+        MetricsEndpoint.Write(buffer, "latencystorm_control_agents_available", "gauge", available);
+    });
     app.MapGrpcService<AgentConnection>();
     app.MapPost("/scenarios", (ScenarioRequest request, ControlApiService service, CancellationToken ct) =>
         service.CreateScenarioAsync(request, ct)).WithName("CreateScenario");
